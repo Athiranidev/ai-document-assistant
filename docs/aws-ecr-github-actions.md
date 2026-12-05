@@ -127,6 +127,24 @@ The trust policy specifies:
 This trust policy determines which GitHub identity may request the role.
 It does not, by itself, grant permission to push images to ECR.
 
+7.1 Difference between trust policy and permissions policy
+
+The trust policy defines WHO can assume the IAM role.
+
+In this project, it allows GitHub Actions from the
+Athiranidev/ai-document-assistant repository's main branch
+to assume GitHubActionsECRRole.
+
+The permissions policy defines WHAT the assumed role can do.
+
+In this project, it grants the role the ECR permissions
+required to authenticate and publish Docker images to the
+ai-document-assistant repository.
+
+Both policies are required:
+- Trust policy: Controls identity and role assumption.
+- Permissions policy: Controls AWS resource access.
+
 8. IAM role creation
 An IAM role named GitHubActionsECRRole was created successfully using
 the trust-policy file.
