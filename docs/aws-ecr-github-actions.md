@@ -1,253 +1,230 @@
-AWS ECR and GitHub Actions CI/CD Integration
+# AWS ECR and GitHub Actions CI/CD Setup
 
-This document records the AWS container registry and GitHub Actions
-integration work completed after the existing EC2 and Docker deployment
-documentation.
+## 1. Project Objective
 
-1. Objective
-Prepare the AI Document Assistant project for an automated CI/CD
-workflow in which GitHub Actions builds the Docker image and publishes
-it to a private Amazon Elastic Container Registry (ECR) repository.
+This project uses GitHub Actions to build a Docker image and push it to Amazon Elastic Container Registry (ECR).
 
-The intended authentication method is GitHub OpenID Connect (OIDC), so
-the workflow can obtain short-lived AWS credentials by assuming an IAM
-role rather than storing long-term AWS access keys in GitHub Secrets.
+GitHub Actions authenticates with AWS using OpenID Connect (OIDC), so long-lived AWS access keys are not stored in GitHub.
 
-2. AWS project details
-  Setting                                            Value
-  AWS project                                        Assembly Required
-AWS account ID                                     513051133769
-AWS Region                                         ap-southeast-2
-AWS CLI profile                                    ai-doc-assistant
-ECR repository                                     ai-document-assistant
-GitHub repository                                  Athiranidev/ai-document-assistant
-GitHub branch permitted by the role trust policy   main
+## 2. CI/CD Architecture
 
-ECR repository URI
-513051133769.dkr.ecr.ap-southeast-2.amazonaws.com/ai-document-assistant
+1. Developer pushes code to the `main` branch.
+2. GitHub Actions checks out the repository.
+3. Docker Buildx builds the application image.
+4. GitHub Actions authenticates with AWS through OIDC.
+5. The workflow logs in to Amazon ECR.
+6. The Docker image is pushed to ECR with `latest` and commit SHA tags.
 
-3. AWS CLI authentication
-AWS CLI authentication was established using the ai-doc-assistant
-profile.
+Pull requests to `main` run the Docker build but do not push an image to ECR.
 
-Command used:
-aws login --profile ai-doc-assistant --region ap-southeast-2
-The authenticated identity was checked with:
-aws sts get-caller-identity --profile ai-doc-assistant
-The returned account ID was 513051133769. For subsequent commands in
-this phase, use the --profile ai-doc-assistant option and the
-ap-southeast-2 region where the command requires a region.
+## 3. Project Structure
 
-The interactive aws login session is for local administration. GitHub
-Actions will use OIDC instead of relying on this interactive login.
+```text
+ai-document-assistant/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── aws/
+│   ├── ecr-push-policy.json
+│   └── github-ecr-trust-policy.json
+└── docs/
+    └── aws-ecr-github-actions.md
+```
 
-4. ECR repository and Docker image
-A private ECR repository named ai-document-assistant exists in
-ap-southeast-2.
+## 4. Prerequisites
 
-A Docker image was pushed manually to this repository with the tag v1.
+- An AWS account.
+- An ECR repository.
+- An IAM OIDC identity provider for GitHub Actions.
+- An IAM role with a GitHub OIDC trust policy.
+- An IAM permissions policy allowing the required ECR operations.
+- A GitHub repository with Actions enabled.
 
-Image reference
-513051133769.dkr.ecr.ap-southeast-2.amazonaws.com/ai-document-assistant:v1
-The push completed successfully. The image was subsequently checked
-using the AWS CLI.
+## 5. Amazon ECR Repository
 
-Recorded image details:
-- Tag: v1
-- Image size: approximately 722 MB
-- Image digest:
-  sha256:06fc6bfecfa1581cf711cc5bf4dc4e3cdfe0c99f151474758620154c7130489e
-This confirms that the repository can store the project's container
-image. Automated publishing from GitHub Actions has not yet been
-configured.
+Create an ECR repository for the application.
 
-5. AWS Console and AWS CLI: feature availability observation
-While attempting to create a GitHub OIDC identity provider through the
-AWS Management Console, the Console displayed a message indicating that
-the feature was unavailable in the current project experience and
-suggested upgrading.
+Example repository name:
 
-The equivalent operation was then attempted using the AWS CLI. AWS
-accepted the API request and created the identity provider successfully.
+```text
+ai-document-assistant
+```
 
-This is the observed result for this specific operation:
-- The Console workflow displayed an upgrade restriction.
-- The IAM API request made through the CLI succeeded.
-- The created provider was independently verified through the IAM API.
-The exact reason for the difference has not been established. It may
-relate to a Console workflow or project-experience limitation. This
-result does not establish that every Console restriction can be
-bypassed using the CLI. Each operation must be tested and its actual API
-response checked.
+The repository URI follows this format:
 
-6. GitHub OIDC identity provider
-The GitHub Actions OIDC provider was created in IAM.
+```text
+ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/REPOSITORY_NAME
+```
 
-Command used:
-aws iam create-open-id-connect-provider \
-  --url https://token.actions.githubusercontent.com \
-  --client-id-list sts.amazonaws.com \
-  --tags Key=Purpose,Value=GitHubActionsECR \
-  --profile ai-doc-assistant
-Provider ARN
-arn:aws:iam::513051133769:oidc-provider/token.actions.githubusercontent.com
-The provider was verified with:
-aws iam list-open-id-connect-providers \
-  --profile ai-doc-assistant
-The output included the provider ARN, confirming that it exists in the
-AWS account.
+Replace the example values with your own AWS account ID, region, and repository name.
 
-7. GitHub Actions trust policy
-A local trust-policy file was prepared at:
-/tmp/github-ecr-trust-policy.json
-Its policy document is:
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Principal": {
-        "Federated": "arn:aws:iam::513051133769:oidc-provider/token.actions.githubusercontent.com"
-      },
-      "Action": "sts:AssumeRoleWithWebIdentity",
-      "Condition": {
-        "StringEquals": {
-          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:Athiranidev/ai-document-assistant:ref:refs/heads/main"
-        }
-      }
-    }
-  ]
-}
-The trust policy specifies:
-- The GitHub Actions OIDC provider as the trusted federated identity.
-- sts.amazonaws.com as the audience.
-- The Athiranidev/ai-document-assistant repository's main branch
-  as the permitted subject.
-This trust policy determines which GitHub identity may request the role.
-It does not, by itself, grant permission to push images to ECR.
+## 6. GitHub OIDC Identity Provider
 
-7.1 Difference between trust policy and permissions policy
+GitHub Actions uses OIDC to request temporary AWS credentials.
 
-The trust policy defines WHO can assume the IAM role.
+Create an IAM identity provider with:
 
-In this project, it allows GitHub Actions from the
-Athiranidev/ai-document-assistant repository's main branch
-to assume GitHubActionsECRRole.
+- Provider URL: `https://token.actions.githubusercontent.com`
+- Audience: `sts.amazonaws.com`
 
-The permissions policy defines WHAT the assumed role can do.
+If the provider already exists in your AWS account, do not create a duplicate.
 
-In this project, it grants the role the ECR permissions
-required to authenticate and publish Docker images to the
-ai-document-assistant repository.
+## 7. IAM Role and Trust Policy
 
-Both policies are required:
-- Trust policy: Controls identity and role assumption.
-- Permissions policy: Controls AWS resource access.
+Create an IAM role that GitHub Actions can assume.
 
-8. IAM role creation
-An IAM role named GitHubActionsECRRole was created successfully using
-the trust-policy file.
+The trust policy is available in:
 
-Command used:
-aws iam create-role \
-  --role-name GitHubActionsECRRole \
-  --assume-role-policy-document file:///tmp/github-ecr-trust-policy.json \
-  --description "Allows GitHub Actions to publish images to ECR" \
-  --profile ai-doc-assistant
-Role ARN
-arn:aws:iam::513051133769:role/GitHubActionsECRRole
-The AWS CLI returned the role details and its trust relationship. The
-role was also visible in the IAM Roles page in the AWS Management
-Console.
+```text
+aws/github-ecr-trust-policy.json
+```
 
-At this point, the role has been created with its trust relationship.
-The ECR publishing permissions have not yet been attached.
+This is a reusable template. Replace the placeholders with your own values:
 
-9. Current progress
+- `ACCOUNT_ID`: AWS account ID.
+- `OWNER`: GitHub repository owner.
+- `OWNER_ID`: GitHub owner ID.
+- `REPOSITORY`: GitHub repository name.
+- `REPOSITORY_ID`: GitHub repository ID.
 
-  Task                                           Status
+The GitHub OIDC subject (`sub`) must match the actual claim issued for your repository and branch. Inspect the claim rather than blindly copying an example.
 
-  AWS CLI authentication                         Completed
-Private ECR repository available               Completed
-Manual Docker image push (v1)                Completed
-GitHub OIDC provider creation                  Completed
-OIDC provider verification                     Completed
-GitHub trust-policy preparation                Completed
-GitHubActionsECRRole creation                Completed
-ECR push-only permissions policy               Pending
-Attach ECR policy to the role                  Pending
-Verify role permissions                        Pending
-Configure GitHub Actions OIDC authentication   Pending
-Automate Docker image publishing to ECR        Pending
-Test CI/CD workflow                            Pending
-EC2 deployment using the automated image       Not started
+This project restricts role assumption to the `main` branch.
 
-10. Next steps
+Example role name:
 
-Step 1 -- Prepare an ECR push-only policy
+```text
+GitHubActionsECRRole
+```
 
-Create a local policy file named:
-/tmp/ecr-push-policy.json
+## 8. ECR Permissions Policy
 
-The intended permissions are:
-- ecr:GetAuthorizationToken on *, as required for ECR
-  authentication.
-- ecr:BatchCheckLayerAvailability
-- ecr:InitiateLayerUpload
-- ecr:UploadLayerPart
-- ecr:CompleteLayerUpload
-- ecr:PutImage
-The image upload actions should be scoped to this repository:
-arn:aws:ecr:ap-southeast-2:513051133769:repository/ai-document-assistant
-The policy file has been proposed but its creation and attachment have
-not yet been confirmed.
+The reusable ECR permissions template is:
 
-Step 2 -- Attach and verify the policy
+```text
+aws/ecr-push-policy.json
+```
 
-Attach the narrowly scoped policy to GitHubActionsECRRole, then
-inspect the role's attached and inline policies to verify the
-permissions.
+Replace the placeholders in its repository ARN:
 
-Step 3 -- Configure GitHub Actions
+```text
+arn:aws:ecr:REGION:ACCOUNT_ID:repository/REPOSITORY_NAME
+```
 
-Update the existing workflow in:
+The policy grants the ECR actions required to authenticate and push Docker images, including:
+
+- `ecr:GetAuthorizationToken`
+- `ecr:BatchCheckLayerAvailability`
+- `ecr:BatchGetImage`
+- `ecr:InitiateLayerUpload`
+- `ecr:UploadLayerPart`
+- `ecr:CompleteLayerUpload`
+- `ecr:PutImage`
+
+Attach this permissions policy to the IAM role assumed by GitHub Actions.
+
+The trust policy controls who can assume the role. The permissions policy controls what the role can do.
+
+## 9. GitHub Actions Workflow
+
+The workflow is located at:
+
+```text
 .github/workflows/ci.yml
-The workflow should:
-1. Check out the repository.
-2. Build the Docker image for CI runs.
-3. Request GitHub's OIDC token permission.
-4. On pushes to main, assume GitHubActionsECRRole.
-5. Authenticate to ECR.
-6. Push the image to the ai-document-assistant repository.
-Pull-request builds should not receive permission to publish images to
-ECR. The workflow conditions and permissions must enforce that
-separation.
+```
 
-Step 4 -- Test the pipeline
+It is configured to run on:
 
-Test both paths:
-- A pull request should build the image without publishing it.
-- A push to main should authenticate through OIDC, build the image
-  and publish it to ECR.
-Verify the resulting image tag and digest in ECR.
-Step 5 -- Plan deployment
-After the CI/CD publishing workflow is working, plan the EC2 deployment
-separately. Do not launch or leave compute resources running without
-checking the expected AWS charges.
+- Pushes to `main`.
+- Pull requests targeting `main`.
 
-11. Security notes
+The workflow uses:
 
-- Prefer GitHub OIDC and short-lived role credentials over long-term
-  AWS access keys stored in GitHub.
-- Keep the role trust policy restricted to the intended repository and
-  branch.
-- Grant only the ECR actions required for image publishing.
-- Do not modify the AWS-managed AccountFullAccessRole.
-- Do not put AWS credentials, tokens, passwords, or other secrets in
-  this documentation.
-- Review AWS resource usage and billing while working in the AWS
-  project.
-Last completed milestone: GitHub OIDC provider created and verified;
-GitHubActionsECRRole created with the GitHub main branch trust
-relationship.
+- `actions/checkout`
+- `docker/setup-buildx-action`
+- `aws-actions/configure-aws-credentials`
+- `aws-actions/amazon-ecr-login`
+- `docker/build-push-action`
+
+For pushes to `main`, the workflow:
+
+1. Configures AWS credentials using OIDC.
+2. Logs in to Amazon ECR.
+3. Builds the Docker image.
+4. Pushes two image tags:
+   - `latest`
+   - The Git commit SHA.
+
+For pull requests, the workflow builds the Docker image without pushing it to ECR.
+
+### Important: Customize the workflow
+
+Before using this workflow in another repository, update its AWS-specific values:
+
+- IAM role ARN.
+- AWS region.
+- ECR repository URI.
+
+Do not copy another account's identifiers into your own workflow.
+
+## 10. CI/CD Verification
+
+Verify the workflow in the GitHub repository:
+
+1. Open the repository on GitHub.
+2. Select the Actions tab.
+3. Open the latest workflow run.
+4. Confirm that the Docker build and ECR push steps succeeded.
+
+Verify the image tags in the Amazon ECR console.
+
+This project previously completed a successful build and push using the `latest` and commit SHA tags.
+
+The workflow run after removal of the temporary OIDC diagnostic step still needs separate verification.
+
+## 11. Troubleshooting
+
+### OIDC role assumption fails
+
+Check:
+
+- The GitHub OIDC provider exists in AWS IAM.
+- The provider audience is `sts.amazonaws.com`.
+- The IAM trust policy matches the actual GitHub OIDC subject claim.
+- The role ARN in the workflow is correct.
+
+### ECR push fails with AccessDenied
+
+Check:
+
+- The ECR permissions policy is attached to the correct IAM role.
+- The repository ARN matches the actual ECR repository.
+- Required upload and image permissions are included.
+- `ecr:BatchGetImage` is included where required by the build/push process.
+
+## 12. Security Considerations
+
+- Use GitHub OIDC instead of long-lived AWS access keys.
+- Restrict the IAM trust policy to the intended repository and branch.
+- Grant only the permissions required for ECR operations.
+- Never commit AWS credentials, private keys, or secret values.
+- Monitor AWS usage and costs.
+
+## 13. Current Project Status
+
+| Component | Status |
+|---|---|
+| ECR repository | Created |
+| GitHub OIDC provider | Created |
+| IAM trust policy | Configured |
+| ECR permissions policy | Configured |
+| GitHub Actions workflow | Configured |
+| Docker image push | Previously successful |
+| Verification after diagnostic cleanup | Pending |
+| EC2 deployment | Not started |
+
+## 14. Next Steps
+
+- Verify the latest GitHub Actions run after the diagnostic cleanup.
+- Test the pull request build path.
+- Plan EC2 deployment separately, after reviewing AWS costs.
