@@ -1,23 +1,26 @@
-
 # AWS EC2 IAM Role and Instance Profile Setup
 
 ## 1. Overview
 
-Configured a dedicated IAM role for the AI Document Assistant EC2 instance to securely access Amazon ECR and AWS Systems Manager (SSM).
+Configured a dedicated IAM role and instance profile for the AI Document Assistant EC2 instance.
 
 The objective is to support automated deployment:
 
-GitHub Actions → Amazon ECR → EC2
+GitHub Actions → Amazon ECR → AWS Systems Manager → EC2
+
+The EC2 instance uses an IAM role to authenticate with AWS services without storing long-term AWS credentials on the server.
 
 ## 2. AWS Resources
 
 | Resource | Name / ID |
 |---|---|
 | AWS Region | ap-southeast-2 |
+| AWS Account | 513051133769 |
 | EC2 Instance | i-02f61a72f8e944d1a |
 | EC2 Instance Type | m7i-flex.large |
 | IAM Role | AIDocumentAssistantEC2Role |
 | Instance Profile | AIDocumentAssistantEC2InstanceProfile |
+| Instance Profile ID | AIPAXO5B3A5E5E6AKCE2O |
 | ECR Repository | ai-document-assistant |
 | Security Group | sg-03a82352c51f51242 |
 
@@ -46,6 +49,8 @@ aws iam create-role \
   --description "Dedicated EC2 role for AI Document Assistant ECR pull and SSM access" \
   --profile ai-doc-assistant
 ```
+
+Verified that the trust policy allows EC2 to assume the role.
 
 ## 4. ECR Pull Permissions
 
@@ -76,7 +81,11 @@ aws iam put-role-policy \
   --profile ai-doc-assistant
 ```
 
-Verified using `aws iam get-role-policy`.
+Verified using:
+
+```bash
+aws iam get-role-policy
+```
 
 ## 5. Systems Manager Permissions
 
@@ -93,12 +102,20 @@ aws iam attach-role-policy \
   --profile ai-doc-assistant
 ```
 
-Verified using `aws iam list-attached-role-policies`.
+Verified using:
+
+```bash
+aws iam list-attached-role-policies \
+  --role-name AIDocumentAssistantEC2Role \
+  --profile ai-doc-assistant
+```
 
 Purpose:
 - Enable Systems Manager management.
 - Support remote deployment using SSM Run Command.
 - Avoid requiring GitHub Actions to connect directly through SSH.
+
+Note: Successful SSM managed-instance connectivity still requires separate verification.
 
 ## 6. EC2 Instance Profile
 
@@ -123,7 +140,11 @@ aws iam get-instance-profile \
   --profile ai-doc-assistant
 ```
 
-The profile contains the expected IAM role.
+Verified profile details:
+
+- Instance profile contains `AIDocumentAssistantEC2Role`.
+- Role ARN: `arn:aws:iam::513051133769:role/AIDocumentAssistantEC2Role`
+- Instance profile ID: `AIPAXO5B3A5E5E6AKCE2O`
 
 ## 7. Attach Instance Profile to EC2
 
@@ -136,40 +157,66 @@ aws ec2 associate-iam-instance-profile \
   --profile ai-doc-assistant
 ```
 
-Association ID:
+Initial association ID:
 
 `iip-assoc-0ea8585026bf93890`
 
-Initial association state:
+The initial association remained in the `associating` state.
 
-`associating`
+A subsequent association operation produced:
 
-A subsequent EC2 instance description confirmed that the instance profile ARN was visible in the instance configuration.
+`iip-assoc-05b04a2dc06aca178`
 
-However, the association API continued returning `associating`.
+### Final verification — December 10, 2026
 
-**Pending:** Confirm that the association reaches `associated` before proceeding with deployment testing.
+The subsequent association successfully reached:
+
+`associated`
+
+The EC2 instance description also confirmed that the expected instance profile ARN was visible.
+
+Instance profile ARN:
+
+`arn:aws:iam::513051133769:instance-profile/AIDocumentAssistantEC2InstanceProfile`
+
+The instance profile association is now successfully configured.
 
 ## 8. EC2 Status and Cost Considerations
 
-Last inspected configuration:
+Final verified configuration on December 10, 2026:
 
 | Property | Value |
 |---|---|
+| Instance ID | i-02f61a72f8e944d1a |
 | Instance state | stopped |
 | Instance type | m7i-flex.large |
 | Public IP | None |
 | IAM profile | AIDocumentAssistantEC2InstanceProfile |
+| Profile association | associated |
+| Association ID | iip-assoc-05b04a2dc06aca178 |
 | Security group | sg-03a82352c51f51242 |
+| AWS Region | ap-southeast-2 |
 
-The instance was intentionally kept stopped to avoid compute charges.
+The EC2 instance was intentionally stopped after configuration and verification.
 
-Starting the instance for deployment testing requires a separate decision because EC2 compute and associated resources may incur charges.
+Cost considerations:
+- Keep EC2 stopped when not testing.
+- Starting EC2 can incur compute charges.
+- EBS volumes and other associated resources may continue to incur charges while the instance is stopped.
+- Check AWS Billing before performing extended deployment tests.
 
 ## 9. Pending Tasks
 
-- [ ] Verify IAM instance profile association reaches `associated`.
-- [ ] Start EC2 only when ready for deployment testing.
+- [x] Create dedicated EC2 IAM role.
+- [x] Configure EC2 trust policy.
+- [x] Create restricted ECR pull policy.
+- [x] Attach AmazonSSMManagedInstanceCore.
+- [x] Create EC2 instance profile.
+- [x] Add IAM role to instance profile.
+- [x] Associate instance profile with EC2.
+- [x] Verify association reaches `associated`.
+- [x] Verify instance profile ARN on EC2.
+- [x] Confirm EC2 is stopped after configuration.
 - [ ] Verify SSM managed-instance connectivity.
 - [ ] Verify EC2 can authenticate with Amazon ECR.
 - [ ] Pull the latest Docker image from ECR.
@@ -193,8 +240,28 @@ EC2 Instance
 ↓  
 AI Document Assistant Container
 
+## 11. Next Phase
+
+The EC2 IAM role and instance profile configuration is complete.
+
+The next phase is to configure and test the deployment pipeline.
+
+The intended deployment flow:
+
+1. GitHub Actions builds the Docker image.
+2. GitHub Actions authenticates with AWS using OIDC.
+3. Docker image is pushed to Amazon ECR.
+4. GitHub Actions triggers deployment through AWS Systems Manager.
+5. EC2 authenticates with ECR using its attached IAM role.
+6. EC2 pulls the latest image.
+7. The application container is restarted.
+8. Application health and persistent storage are verified.
+
+EC2 should remain stopped until deployment testing is ready.
+
 ---
 
 **Project:** AI Document Assistant  
 **AWS Region:** ap-southeast-2 (Sydney)  
-**Documentation:** EC2 IAM and Instance Profile Setup
+**Documentation:** EC2 IAM and Instance Profile Setup  
+**Last Updated:** December 10, 2026
