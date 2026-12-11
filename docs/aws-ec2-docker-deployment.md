@@ -420,3 +420,231 @@ Planned improvements:
 **Project Milestone:**
 
 Successfully built and started the AI Document Assistant Docker container on an AWS EC2 Ubuntu server. Verified application startup, health endpoint, and root endpoint. The instance was subsequently stopped to control AWS costs. Gemini question answering and final remote connectivity remain pending.
+
+
+## 19. ECR-Based Deployment and Verification (11 December 2026)
+
+This section records the successful deployment of the AI Document Assistant using an Amazon ECR image on the EC2 instance.
+
+### 19.1 Deployment Details
+
+| Component | Configuration |
+|---|---|
+| AWS Region | ap-southeast-2 (Sydney) |
+| EC2 Instance | i-02f61a72f8e944d1a |
+| Operating System | Ubuntu 24.04.5 LTS |
+| Container Registry | Amazon ECR |
+| ECR Repository | ai-document-assistant |
+| Image Tag | v1 |
+| Deployment Access | AWS Systems Manager Session Manager |
+| Application Port | 8000 |
+| Persistent Storage | ai-document-assistant-data |
+
+ECR image:
+
+`513051133769.dkr.ecr.ap-southeast-2.amazonaws.com/ai-document-assistant:v1`
+
+Image digest:
+
+`sha256:06fc6bfecfa1581cf711cc5bf4dc4e3cdfe0c99f151474758620154c7130489e`
+
+### 19.2 Session Manager Access
+
+Connected to the EC2 instance using AWS Systems Manager Session Manager instead of SSH.
+
+The Session Manager Plugin was installed on the local Ubuntu laptop to establish the session.
+
+### 19.3 Authenticate and Pull the ECR Image
+
+Authenticated Docker to the ECR registry using the EC2 instance's IAM role:
+
+```bash
+aws ecr get-login-password --region ap-southeast-2 | sudo docker login --username AWS --password-stdin 513051133769.dkr.ecr.ap-southeast-2.amazonaws.com
+
+```bash
+aws ecr get-login-password --region ap-southeast-2 | sudo docker login --username AWS --password-stdin 513051133769.dkr.ecr.ap-southeast-2.amazonaws.com
+```
+
+Authentication succeeded.
+
+Pulled the application image:
+
+```bash
+sudo docker pull 513051133769.dkr.ecr.ap-southeast-2.amazonaws.com/ai-document-assistant:v1
+```
+
+The image was downloaded successfully and its digest was verified.
+
+### 19.4 Preserve the Existing Deployment
+
+The previous application container was retained as a rollback copy.
+
+Its environment configuration was saved to a root-only file:
+
+`/root/ai-document-assistant.env`
+
+The existing Docker named volume was preserved:
+
+`ai-document-assistant-data`
+
+The old container was stopped and renamed:
+
+```bash
+sudo docker stop ai-document-assistant
+sudo docker rename ai-document-assistant ai-document-assistant-backup
+```
+
+### 19.5 Start the ECR-Based Container
+
+Started the new container using the ECR image, existing environment configuration, and persistent Docker volume:
+
+```bash
+sudo docker run -d \
+  --name ai-document-assistant \
+  -p 127.0.0.1:8000:8000 \
+  --env-file /root/ai-document-assistant.env \
+  -v ai-document-assistant-data:/app/storage \
+  513051133769.dkr.ecr.ap-southeast-2.amazonaws.com/ai-document-assistant:v1
+```
+
+The container started successfully. The application port is bound to localhost and is not directly exposed to the public internet.
+
+### 19.6 Application Verification
+
+Verified the running container:
+
+```bash
+sudo docker ps
+```
+
+Health endpoint:
+
+```bash
+curl -i http://127.0.0.1:8000/health
+```
+
+Result: HTTP 200 OK.
+
+```json
+{"status":"healthy","application":"AI Document Assistant"}
+```
+
+Root endpoint:
+
+```bash
+curl -i http://127.0.0.1:8000/
+```
+
+Result: HTTP 200 OK.
+
+```json
+{"message":"Welcome to AI Document Assistant","status":"running"}
+```
+
+Application logs confirmed successful initialization of Uvicorn, Gemini, ChromaDB, and the SentenceTransformer embedding model.
+
+### 19.7 Verify Persistent ChromaDB Data
+
+Checked the ChromaDB collections:
+
+```bash
+sudo docker exec ai-document-assistant python3 -c 'import chromadb; c=chromadb.PersistentClient(path="/app/storage"); print([(x.name, x.count()) for x in c.list_collections()])'
+```
+
+Five collections were found, each containing 54 chunks.
+
+Total existing chunks: **270**.
+
+### 19.8 Verify Document Search
+
+Tested the document search endpoint:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/documents/search \
+  -H "Content-Type: application/json" \
+  -d '{"session_id":"df1799bddfd845e0af0a42b7083c27ca","query":"document content","top_k":3}'
+```
+
+Result: Three search results returned successfully, including source page information and distance values.
+
+### 19.9 Verify Gemini Question Answering
+
+Tested the RAG question-answering endpoint:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/documents/ask \
+  -H "Content-Type: application/json" \
+  -d '{"session_id":"df1799bddfd845e0af0a42b7083c27ca","question":"What information is available in this document?","top_k":3}'
+```
+
+Result:
+- Gemini generated an answer.
+- Three retrieved chunks were used as context.
+- Source references and page information were returned.
+
+This verified the end-to-end document retrieval and Gemini question-answering flow.
+
+### 19.10 ECR Logout
+
+Logged out after completing the deployment test:
+
+```bash
+sudo docker logout 513051133769.dkr.ecr.ap-southeast-2.amazonaws.com
+```
+
+### 19.11 Stop EC2 to Control Costs
+
+After verification, exited the Session Manager session and stopped the EC2 instance from the laptop:
+
+```bash
+aws ec2 stop-instances \
+  --instance-ids i-02f61a72f8e944d1a \
+  --region ap-southeast-2 \
+  --profile ai-document-assistant
+```
+
+Verified the instance state:
+
+```bash
+aws ec2 describe-instances \
+  --instance-ids i-02f61a72f8e944d1a \
+  --query 'Reservations[0].Instances[0].State.Name' \
+  --region ap-southeast-2 \
+  --profile ai-document-assistant
+```
+
+Result: `stopped`
+
+EBS storage and other retained AWS resources may still incur charges while EC2 is stopped.
+
+### 19.12 Updated Deployment Status
+
+| Verification | Status |
+|---|---|
+| ECR authentication | Successful |
+| ECR image pull | Successful |
+| Existing environment configuration preserved | Successful |
+| Existing Docker volume reused | Successful |
+| New ECR container startup | Successful |
+| Health endpoint | HTTP 200 |
+| Root endpoint | HTTP 200 |
+| Gemini initialization | Successful |
+| ChromaDB initialization | Successful |
+| Existing document data | Verified |
+| Document search | Successful |
+| Gemini RAG question answering | Successful |
+| EC2 instance stopped after testing | Verified |
+
+### 19.13 DevOps Concepts Practiced
+
+- Amazon Elastic Container Registry (ECR)
+- Docker image pull from a private registry
+- IAM instance roles
+- AWS Systems Manager Session Manager
+- Secure environment variable handling
+- Docker container backup and rollback
+- Docker named-volume persistence
+- Container deployment using a registry image
+- Application health checks
+- RAG endpoint testing
+- AWS EC2 cost management
