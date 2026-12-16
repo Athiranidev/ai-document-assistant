@@ -1,230 +1,266 @@
-# AWS ECR and GitHub Actions CI/CD Setup
+# AWS ECR and GitHub Actions CI/CD
+
+**Project:** AI Document Assistant
+**Cloud Provider:** Amazon Web Services (AWS)
+**Region:** `ap-southeast-2` (Sydney)
+**Container Registry:** Amazon ECR
+**CI/CD Platform:** GitHub Actions
+**Deployment Method:** AWS Systems Manager (SSM)
 
 ## 1. Project Objective
 
-This project uses GitHub Actions to build a Docker image and push it to Amazon Elastic Container Registry (ECR).
+The objective is to automate Docker image building, publishing, and application deployment using GitHub Actions.
 
-GitHub Actions authenticates with AWS using OpenID Connect (OIDC), so long-lived AWS access keys are not stored in GitHub.
+GitHub Actions authenticates with AWS using OpenID Connect (OIDC), avoiding the need to store long-term AWS access keys in GitHub Secrets.
+
+The workflow supports automatic Docker image publishing and manually triggered EC2 deployment.
 
 ## 2. CI/CD Architecture
 
-1. Developer pushes code to the `main` branch.
+The project uses the following workflow:
+
+1. A developer pushes code to the `main` branch.
 2. GitHub Actions checks out the repository.
 3. Docker Buildx builds the application image.
-4. GitHub Actions authenticates with AWS through OIDC.
+4. GitHub Actions authenticates with AWS using OIDC.
 5. The workflow logs in to Amazon ECR.
 6. The Docker image is pushed to ECR with `latest` and commit SHA tags.
+7. EC2 deployment is performed separately through a manual GitHub Actions workflow trigger.
 
-Pull requests to `main` run the Docker build but do not push an image to ECR.
+Pull requests build the Docker image without publishing it to ECR.
 
-## 3. Project Structure
+## 3. AWS and GitHub Configuration
 
-```text
-ai-document-assistant/
-├── .github/
-│   └── workflows/
-│       └── ci.yml
-├── aws/
-│   ├── ecr-push-policy.json
-│   └── github-ecr-trust-policy.json
-└── docs/
-    └── aws-ecr-github-actions.md
-```
+| Component | Configuration |
+|---|---|
+| AWS Account ID | `513051133769` |
+| AWS Region | `ap-southeast-2` |
+| ECR Repository | `ai-document-assistant` |
+| GitHub Repository | `Athiranidev/ai-document-assistant` |
+| GitHub Branch | `main` |
+| IAM Role | `GitHubActionsECRRole` |
+| EC2 Instance | `i-02f61a72f8e944d1a` |
 
-## 4. Prerequisites
-
-- An AWS account.
-- An ECR repository.
-- An IAM OIDC identity provider for GitHub Actions.
-- An IAM role with a GitHub OIDC trust policy.
-- An IAM permissions policy allowing the required ECR operations.
-- A GitHub repository with Actions enabled.
-
-## 5. Amazon ECR Repository
-
-Create an ECR repository for the application.
-
-Example repository name:
+**ECR Repository URI:**
 
 ```text
-ai-document-assistant
+513051133769.dkr.ecr.ap-southeast-2.amazonaws.com/ai-document-assistant
 ```
 
-The repository URI follows this format:
+## 4. GitHub OIDC Authentication
+
+GitHub Actions uses OpenID Connect to obtain temporary AWS credentials.
+
+The IAM identity provider is:
 
 ```text
-ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/REPOSITORY_NAME
+https://token.actions.githubusercontent.com
 ```
 
-Replace the example values with your own AWS account ID, region, and repository name.
-
-## 6. GitHub OIDC Identity Provider
-
-GitHub Actions uses OIDC to request temporary AWS credentials.
-
-Create an IAM identity provider with:
-
-- Provider URL: `https://token.actions.githubusercontent.com`
-- Audience: `sts.amazonaws.com`
-
-If the provider already exists in your AWS account, do not create a duplicate.
-
-## 7. IAM Role and Trust Policy
-
-Create an IAM role that GitHub Actions can assume.
-
-The trust policy is available in:
+The audience is:
 
 ```text
-aws/github-ecr-trust-policy.json
+sts.amazonaws.com
 ```
 
-This is a reusable template. Replace the placeholders with your own values:
+An IAM role named `GitHubActionsECRRole` was created.
 
-- `ACCOUNT_ID`: AWS account ID.
-- `OWNER`: GitHub repository owner.
-- `OWNER_ID`: GitHub owner ID.
-- `REPOSITORY`: GitHub repository name.
-- `REPOSITORY_ID`: GitHub repository ID.
+Its trust policy restricts access to the intended GitHub repository and the `main` branch.
 
-The GitHub OIDC subject (`sub`) must match the actual claim issued for your repository and branch. Inspect the claim rather than blindly copying an example.
+This allows GitHub Actions to assume the AWS role without storing permanent AWS credentials in GitHub.
 
-This project restricts role assumption to the `main` branch.
+## 5. IAM Permissions
 
-Example role name:
+The GitHub Actions IAM role has permissions for two main operations.
 
-```text
-GitHubActionsECRRole
-```
+**ECR permissions**
 
-## 8. ECR Permissions Policy
+These allow GitHub Actions to authenticate and push Docker images to the ECR repository.
 
-The reusable ECR permissions template is:
+The reusable policy template is:
 
 ```text
 aws/ecr-push-policy.json
 ```
 
-Replace the placeholders in its repository ARN:
+**EC2 deployment permissions**
+
+These allow GitHub Actions to send deployment commands to the EC2 instance through AWS Systems Manager.
+
+The policy file is:
 
 ```text
-arn:aws:ecr:REGION:ACCOUNT_ID:repository/REPOSITORY_NAME
+aws/ec2-ssm-deployment-policy.json
 ```
 
-The policy grants the ECR actions required to authenticate and push Docker images, including:
+The deployment permissions include:
 
-- `ecr:GetAuthorizationToken`
-- `ecr:BatchCheckLayerAvailability`
-- `ecr:BatchGetImage`
-- `ecr:InitiateLayerUpload`
-- `ecr:UploadLayerPart`
-- `ecr:CompleteLayerUpload`
-- `ecr:PutImage`
+- `ssm:SendCommand`
+- `ssm:GetCommandInvocation`
 
-Attach this permissions policy to the IAM role assumed by GitHub Actions.
+The deployment command is restricted to the intended EC2 instance and the AWS-managed `AWS-RunShellScript` document.
 
-The trust policy controls who can assume the role. The permissions policy controls what the role can do.
+## 6. GitHub Actions Workflow
 
-## 9. GitHub Actions Workflow
-
-The workflow is located at:
+The workflow file is located at:
 
 ```text
 .github/workflows/ci.yml
 ```
 
-It is configured to run on:
+It supports three triggers:
 
-- Pushes to `main`.
-- Pull requests targeting `main`.
+- Push to `main`.
+- Pull request targeting `main`.
+- Manual execution using `workflow_dispatch`.
 
-The workflow uses:
+### Workflow behaviour
 
-- `actions/checkout`
-- `docker/setup-buildx-action`
-- `aws-actions/configure-aws-credentials`
-- `aws-actions/amazon-ecr-login`
-- `docker/build-push-action`
+| Trigger | Docker Build | Push to ECR | EC2 Deployment |
+|---|---|---|---|
+| Push to `main` | Yes | Yes | No |
+| Pull request | Yes | No | No |
+| Manual run on `main` | Yes | Yes | Yes |
 
-For pushes to `main`, the workflow:
+This separation prevents normal code pushes from automatically attempting to deploy to EC2.
 
-1. Configures AWS credentials using OIDC.
-2. Logs in to Amazon ECR.
-3. Builds the Docker image.
-4. Pushes two image tags:
-   - `latest`
-   - The Git commit SHA.
+The EC2 deployment job contains the condition:
 
-For pull requests, the workflow builds the Docker image without pushing it to ECR.
+```yaml
+if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+```
 
-### Important: Customize the workflow
+Therefore, deployment only runs when the workflow is manually triggered on the `main` branch.
 
-Before using this workflow in another repository, update its AWS-specific values:
+## 7. Automated EC2 Deployment
 
-- IAM role ARN.
-- AWS region.
-- ECR repository URI.
+The deployment script is located at:
 
-Do not copy another account's identifiers into your own workflow.
+```text
+scripts/deploy-ec2.sh
+```
 
-## 10. CI/CD Verification
+GitHub Actions sends this script to EC2 through AWS Systems Manager.
 
-Verify the workflow in the GitHub repository:
+The deployment process performs the following operations:
 
-1. Open the repository on GitHub.
-2. Select the Actions tab.
-3. Open the latest workflow run.
-4. Confirm that the Docker build and ECR push steps succeeded.
+1. Checks deployment prerequisites such as Docker, AWS CLI, curl, and the environment file.
+2. Verifies that the existing persistent Docker volume is available.
+3. Authenticates with Amazon ECR.
+4. Pulls the Docker image using the Git commit SHA tag.
+5. Stops and renames the existing application container as a backup.
+6. Starts the new application container using the existing environment file and persistent volume.
+7. Checks the application health endpoint.
+8. Attempts to restore the previous container if the new container fails to start or pass its health check.
 
-Verify the image tags in the Amazon ECR console.
+The deployment uses the existing Docker volume:
 
-This project previously completed a successful build and push using the `latest` and commit SHA tags.
+```text
+ai-document-assistant-data
+```
 
-The workflow run after removal of the temporary OIDC diagnostic step still needs separate verification.
+The application port remains bound to EC2 localhost:
 
-## 11. Troubleshooting
+```text
+127.0.0.1:8000
+```
 
-### OIDC role assumption fails
+The deployment script has passed shell syntax validation. Its automated execution on EC2 through GitHub Actions still needs to be tested.
 
-Check:
+**Rollback note:** The script can restore the previous container, but it does not reverse changes made to the shared ChromaDB volume.
 
-- The GitHub OIDC provider exists in AWS IAM.
-- The provider audience is `sts.amazonaws.com`.
-- The IAM trust policy matches the actual GitHub OIDC subject claim.
-- The role ARN in the workflow is correct.
+## 8. Manual Deployment Procedure
 
-### ECR push fails with AccessDenied
+The EC2 deployment is intentionally manual to avoid unnecessary instance runtime charges.
 
-Check:
+When ready to deploy:
 
-- The ECR permissions policy is attached to the correct IAM role.
-- The repository ARN matches the actual ECR repository.
-- Required upload and image permissions are included.
-- `ecr:BatchGetImage` is included where required by the build/push process.
+1. Start the EC2 instance.
+2. Verify that the instance is running.
+3. Confirm that the instance is Online in AWS Systems Manager.
+4. Open the GitHub repository.
+5. Navigate to **Actions**.
+6. Select **AI Document Assistant CI/CD**.
+7. Click **Run workflow**.
+8. Select the `main` branch.
+9. Click **Run workflow** to start the deployment.
 
-## 12. Security Considerations
+GitHub Actions will build and push the image, then execute the deployment job through SSM.
 
-- Use GitHub OIDC instead of long-lived AWS access keys.
-- Restrict the IAM trust policy to the intended repository and branch.
-- Grant only the permissions required for ECR operations.
-- Never commit AWS credentials, private keys, or secret values.
-- Monitor AWS usage and costs.
+The deployment must not be triggered while the EC2 instance is stopped or unavailable through SSM.
 
-## 13. Current Project Status
+## 9. CI/CD Verification
+
+The GitHub Actions workflow was tested on 16 December 2026.
+
+The successful run was associated with commit:
+
+```text
+7db22d4
+```
+
+Observed results:
+
+| Job | Result |
+|---|---|
+| Build and Push Docker Image | Successful |
+| Docker image build | Successful |
+| ECR image push | Successful |
+| Deploy to EC2 through SSM | Skipped |
+
+The deployment job was skipped because the workflow was triggered by a normal push to `main`.
+
+This was the expected behaviour after introducing the manual deployment condition.
+
+It does not indicate a deployment failure.
+
+## 10. Current Project Status
 
 | Component | Status |
 |---|---|
-| ECR repository | Created |
-| GitHub OIDC provider | Created |
+| Amazon ECR repository | Completed |
+| GitHub OIDC provider | Completed |
 | IAM trust policy | Configured |
-| ECR permissions policy | Configured |
+| ECR permissions | Configured |
+| EC2 deployment permissions | Configured |
 | GitHub Actions workflow | Configured |
-| Docker image push | Previously successful |
-| Verification after diagnostic cleanup | Pending |
-| EC2 deployment | Not started |
+| Automatic Docker build | Successful |
+| Automatic ECR image push | Successful |
+| Pull request build path | Configured; testing pending |
+| Manual deployment trigger | Configured |
+| Deployment script syntax validation | Successful |
+| Automated EC2 deployment test | Pending |
+| EC2 instance | Stopped |
 
-## 14. Next Steps
+## 11. Security and Cost Management
 
-- Verify the latest GitHub Actions run after the diagnostic cleanup.
-- Test the pull request build path.
-- Plan EC2 deployment separately, after reviewing AWS costs.
+- Use GitHub OIDC instead of long-term AWS access keys.
+- Restrict IAM permissions to the required AWS resources.
+- Keep application API keys in the EC2 environment file.
+- Never commit `.env` files or credentials to GitHub.
+- Keep the application bound to localhost unless secure external access is configured.
+- Check AWS billing and resource usage regularly.
+- Stop the EC2 instance after deployment testing.
+
+Stopping EC2 prevents further instance compute charges while stopped, but EBS storage and other retained resources may still incur charges.
+
+## 12. Next Steps
+
+1. Start the EC2 instance when ready for deployment testing.
+2. Verify that Systems Manager reports the instance as Online.
+3. Trigger the workflow manually from GitHub Actions.
+4. Verify the automated deployment through SSM.
+5. Test the application health endpoint and other application functionality.
+6. Confirm that existing ChromaDB data is preserved.
+7. Stop EC2 after testing.
+8. Update the deployment documentation with the final results.
+
+---
+
+**Project Milestone:**
+
+Successfully configured GitHub Actions to build and push Docker images automatically to Amazon ECR using OIDC authentication.
+
+The manual EC2 deployment workflow through AWS Systems Manager is configured. Automated EC2 deployment testing remains pending.
+
+The EC2 instance is currently stopped to control AWS costs.
