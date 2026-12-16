@@ -15,3 +15,6 @@ __pycache__/
 
 # ChromaDB persistent database
 storage/
+
+# AWS Session Manager installer
+session-manager-plugin.deb
