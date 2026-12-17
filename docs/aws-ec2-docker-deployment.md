@@ -648,3 +648,266 @@ EBS storage and other retained AWS resources may still incur charges while EC2 i
 - Application health checks
 - RAG endpoint testing
 - AWS EC2 cost management
+
+---
+
+## 20. Automated Deployment through GitHub Actions and AWS Systems Manager (17 December 2026)
+
+This section documents the successful automated deployment of the AI Document Assistant to AWS EC2 using GitHub Actions, Amazon ECR, and AWS Systems Manager.
+
+Unlike the previous manual ECR deployment, this deployment was initiated through GitHub Actions without manually executing Docker deployment commands on the EC2 server.
+
+### 20.1 Deployment Architecture
+
+The automated deployment uses the following components:
+
+| Component | Purpose |
+|---|---|
+| GitHub Actions | Automates the CI/CD workflow |
+| GitHub OIDC | Provides temporary AWS credentials |
+| Amazon ECR | Stores Docker images |
+| AWS IAM | Controls deployment permissions |
+| AWS Systems Manager | Executes deployment commands remotely |
+| EC2 | Hosts the application |
+| Docker | Runs the application container |
+
+The deployment workflow is configured in:
+
+`.github/workflows/ci.yml`
+
+The deployment script is:
+
+`scripts/deploy-ec2.sh`
+
+### 20.2 Manual Deployment Trigger
+
+The workflow supports manual execution using GitHub Actions `workflow_dispatch`.
+
+Deployment was initiated through:
+
+1. Opened the GitHub repository.
+2. Navigated to the Actions tab.
+3. Selected AI Document Assistant CI/CD.
+4. Selected the `main` branch.
+5. Clicked Run workflow.
+
+Normal pushes to `main` build and push Docker images but do not trigger EC2 deployment.
+
+### 20.3 EC2 Preparation
+
+Before deployment, the EC2 instance was started.
+
+| Component | Result |
+|---|---|
+| EC2 Instance ID | `i-02f61a72f8e944d1a` |
+| AWS Region | `ap-southeast-2` |
+| Instance State | Running |
+| SSM Agent | `3.3.4793.0` |
+| SSM Ping Status | Online |
+
+### 20.4 Deployment Prerequisite Verification
+
+Before triggering the deployment, AWS Systems Manager was used to verify the EC2 environment.
+
+The following prerequisites were checked:
+
+| Prerequisite | Result |
+|---|---|
+| Docker installed | Passed |
+| AWS CLI installed | Passed |
+| curl installed | Passed |
+| Environment file available | Passed |
+| Existing Docker volume available | Passed |
+| Docker daemon running | Passed |
+| SSM command execution | Successful |
+
+The existing application configuration file was preserved:
+
+`/root/ai-document-assistant.env`
+
+The existing persistent Docker volume was:
+
+`ai-document-assistant-data`
+
+### 20.5 GitHub Actions Deployment Execution
+
+Triggered the workflow manually from GitHub Actions.
+
+Workflow run:
+
+`AI Document Assistant CI/CD #15`
+
+Deployment job:
+
+`Deploy to EC2 through SSM`
+
+Result: **Successful**
+
+Execution time: Approximately 57 seconds.
+
+GitHub Actions authenticated with AWS through OIDC and sent the deployment script to the EC2 instance using AWS Systems Manager.
+
+The deployment script performed the following operations:
+
+1. Checked deployment prerequisites.
+2. Authenticated with Amazon ECR.
+3. Pulled the Docker image using the commit SHA tag.
+4. Preserved the previous application container as a backup.
+5. Started the new application container.
+6. Reused the existing environment configuration and persistent Docker volume.
+7. Performed an application health check.
+
+The automated deployment completed successfully.
+
+
+### 20.6 Docker Container Verification
+
+Verified the application container through AWS Systems Manager.
+
+Container name: `ai-document-assistant`
+
+Observed status: `Up 7 minutes`
+
+Port mapping:
+
+```text
+127.0.0.1:8000 -> 8000/tcp
+```
+
+The application was running and accessible through the EC2 localhost interface.
+
+
+### 20.7 Application Health Verification
+
+Tested the health endpoint:
+
+`GET /health`
+
+Result: HTTP 200 OK.
+
+```json
+{"status":"healthy","application":"AI Document Assistant"}
+```
+
+Tested the root endpoint:
+
+`GET /`
+
+Result: HTTP 200 OK.
+
+```json
+{"message":"Welcome to AI Document Assistant","status":"running"}
+```
+
+Both endpoints responded successfully after automated deployment.
+
+
+### 20.8 ChromaDB Persistent Storage Verification
+
+Verified the existing ChromaDB collections inside the new application container.
+
+Result:
+
+- Five existing collections were found.
+- Each collection contained 54 chunks.
+- Total existing chunks: **270**.
+
+This confirmed that the existing Docker named volume was reused successfully and previously stored document data remained available after automated deployment.
+
+
+### 20.9 Document Search Verification
+
+Tested the `POST /documents/search` endpoint through AWS Systems Manager.
+
+Test query:
+
+`document content`
+
+Result:
+
+- Three search results returned successfully.
+- Source page numbers: 1, 11, and 26.
+- Retrieved chunks contained document text and source information.
+
+This confirmed that document retrieval continued working after automated deployment.
+
+
+
+### 20.10 Gemini RAG Question Answering Verification
+
+Tested the `POST /documents/ask` endpoint after automated deployment.
+
+Question:
+
+`What information is available in this document?`
+
+Result:
+
+- Gemini generated an answer successfully.
+- Three retrieved chunks were used as context.
+- Source references S1, S2, and S3 were returned.
+- Source page numbers were 1, 11, and 26.
+
+The generated answer included information from the retrieved document text and its chart or table content.
+
+This verified the end-to-end Retrieval-Augmented Generation (RAG) functionality after automated deployment.
+
+### 20.11 EC2 Shutdown and Cost Management
+
+After completing application verification, the EC2 instance was stopped to control AWS costs.
+
+EC2 Instance ID:
+
+`i-02f61a72f8e944d1a`
+
+Final instance state:
+
+`stopped`
+
+Stopping the EC2 instance prevents further instance compute charges while stopped. EBS storage and other retained AWS resources may continue to incur charges.
+
+### 20.12 Updated Deployment Status
+
+| Verification | Status |
+|---|---|
+| GitHub Actions manual trigger | Successful |
+| GitHub OIDC authentication | Successful |
+| Docker image build and ECR push | Successful |
+| SSM deployment command | Successful |
+| Deployment script execution | Successful |
+| Existing application configuration | Preserved |
+| Existing Docker volume | Reused |
+| New application container startup | Successful |
+| Health endpoint | HTTP 200 |
+| Root endpoint | HTTP 200 |
+| ChromaDB collections | 5 verified |
+| Existing document chunks | 270 verified |
+| Document search | Successful |
+| Gemini RAG question answering | Successful |
+| EC2 stopped after testing | Confirmed |
+
+### 20.13 DevOps Concepts Practiced
+
+- GitHub Actions CI/CD
+- GitHub OpenID Connect authentication
+- Amazon Elastic Container Registry (ECR)
+- AWS IAM roles and permissions
+- AWS Systems Manager SendCommand
+- Automated Docker deployment
+- Docker image versioning using Git commit SHA
+- Container backup and recovery configuration
+- Docker named-volume persistence
+- Application health checks
+- ChromaDB data persistence
+- Document retrieval and RAG verification
+- EC2 cost management
+
+---
+
+**Project Milestone:**
+
+Successfully completed the first automated deployment of the AI Document Assistant to AWS EC2 using GitHub Actions, Amazon ECR, and AWS Systems Manager.
+
+Verified application startup, health endpoints, existing ChromaDB data, document search, and Gemini RAG question answering.
+
+The EC2 instance was stopped after successful verification to control AWS costs.
